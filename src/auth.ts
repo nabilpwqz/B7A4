@@ -37,3 +37,32 @@ const profileSchema = z.object({
   experienceYears: z.number().int().min(0).max(80).nullable().optional(),
 });
 
+export function issueToken(user: { id: string; email: string; role: Role; domain: Domain | null }) {
+  if (!config.jwtSecret || config.jwtSecret.length < 32) {
+    throw new Error("JWT_SECRET must be configured with at least 32 characters");
+  }
+  return jwt.sign(
+    { sub: user.id, email: user.email, role: user.role, domain: user.domain },
+    config.jwtSecret,
+    { expiresIn: config.jwtExpiresIn as jwt.SignOptions["expiresIn"] },
+  );
+}
+
+export function publicUser(user: {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  domain: Domain | null;
+  status: string;
+  phone: string | null;
+  location: string | null;
+  bio?: string | null;
+  skills?: string[];
+  experienceYears?: number | null;
+  createdAt: Date;
+}) {
+  const { passwordHash: _passwordHash, ...safeUser } = user as typeof user & { passwordHash?: string };
+  return safeUser;
+}
+
