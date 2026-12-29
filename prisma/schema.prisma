@@ -45,3 +45,34 @@ enum BookingStatus {
 
 enum PaymentStatus {
   PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+model User {
+  id                 String          @id @default(cuid())
+  name               String
+  email              String          @unique
+  passwordHash       String
+  role               Role
+  domain             Domain?
+  status             AccountStatus   @default(ACTIVE)
+  phone              String?
+  location           String?
+  bio                String?
+  skills             String[]        @default([])
+  experienceYears    Int?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+  listings           Listing[]       @relation("ListingOwner")
+  customerBookings   Booking[]       @relation("BookingCustomer")
+  providerBookings   Booking[]       @relation("BookingProvider")
+  reviews            Review[]
+  availability       AvailabilitySlot[]
+
+  @@index([domain, role, status])
+}
+
+model Category {
+  id        String   @id @default(cuid())
