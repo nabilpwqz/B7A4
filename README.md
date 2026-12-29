@@ -1,41 +1,21 @@
-# B7A4 Marketplace API
+# FixItNow 🔧
 
-A TypeScript REST API that combines three backend marketplace assignments into one PostgreSQL-backed service:
-
-- **RentNest** — find and rent homes.
-- **GearUp** — rent sports and outdoor equipment.
-- **FixItNow** — book home-service professionals.
-
-Each marketplace has its own URL namespace, customer/provider roles, listings, bookings, and categories. Authentication, administration, reviews, and Stripe payment processing are shared.
-
-## Contents
-
-- [Features](#features)
-- [Technology](#technology)
-- [Quick start](#quick-start)
-- [Configuration](#configuration)
-- [API documentation](#api-documentation)
-- [API overview](#api-overview)
-- [Typical workflow](#typical-workflow)
-- [Payments and webhooks](#payments-and-webhooks)
-- [Database and seed data](#database-and-seed-data)
-- [Scripts and checks](#scripts-and-checks)
-- [Deployment notes](#deployment-notes)
+FixItNow is a backend API for a home-services marketplace. Customers can find service professionals and book jobs; technicians manage service listings, availability, and bookings; admins oversee users, bookings, and service categories.
 
 ## Features
 
-- Registration and login with hashed passwords and signed JWT access tokens.
-- Marketplace-specific roles and authorization.
-- Public listing search by category, location, text, and price, with pagination.
-- Provider listing CRUD and marketplace-specific booking status transitions.
-- Date/stock checks for rentals and technician availability slots for service bookings.
-- Customer booking history, cancellation rules, and verified completion reviews.
-- Admin tools for user status, listings, bookings, and marketplace categories.
-- Stripe Checkout sessions, server-side payment verification, signed webhooks, and FixItNow refunds.
-- Zod request validation and consistent JSON error responses.
-- Swagger UI and a machine-readable OpenAPI document.
+- Customer and technician registration, login, and JWT authentication.
+- Public service and technician browsing, including category, location, text, and price filters.
+- Technician profile, service listing, and availability management.
+- Customer booking, cancellation, and history.
+- Booking status workflow: requested → accepted → paid → in progress → completed.
+- Stripe Checkout payments, server-side payment verification, signed webhooks, and refunds for eligible cancellations.
+- Reviews restricted to completed bookings.
+- Admin tools for managing users, service listings, bookings, and categories.
+- Request validation and consistent JSON error responses.
+- OpenAPI documentation and Swagger UI.
 
-## Technology
+## Tech stack
 
 | Component | Technology |
 |---|---|
@@ -45,27 +25,26 @@ Each marketplace has its own URL namespace, customer/provider roles, listings, b
 | Validation | Zod |
 | Authentication | JWT, bcrypt |
 | Payments | Stripe Checkout |
-| API documentation | OpenAPI 3.1, Swagger UI |
+| API docs | OpenAPI 3.1, Swagger UI |
 
 ## Quick start
 
-### Prerequisites
+### Requirements
 
-- Node.js 24 or newer and npm.
-- PostgreSQL database.
-- Stripe test-mode secret key for payment testing.
+- Node.js 24+ and npm
+- PostgreSQL
+- Stripe test-mode secret key (for payment tests)
 
-### Install and initialize
+### Setup
 
-1. Clone the repository and enter its folder.
-2. Create a local environment file:
+1. Copy the environment template:
 
    ```powershell
    Copy-Item .env.example .env
    ```
 
-3. Edit `.env` and set at least `DATABASE_URL` and `JWT_SECRET`. Configure Stripe values to test payment endpoints.
-4. Install packages, generate the Prisma client, create the initial database migration, and seed starter records:
+2. Set `DATABASE_URL` and a random `JWT_SECRET` of at least 32 characters in `.env`. Add Stripe credentials to exercise payment routes.
+3. Install dependencies, generate Prisma Client, apply the initial migration, and seed starter records:
 
    ```sh
    npm install
@@ -74,50 +53,52 @@ Each marketplace has its own URL namespace, customer/provider roles, listings, b
    npm run db:seed
    ```
 
-5. Start the development server:
+4. Start the development server:
 
    ```sh
    npm run dev
    ```
 
-The API listens on `http://localhost:3000` by default. Check `GET /health` to confirm it is running.
+The API defaults to `http://localhost:3000`. Check `GET /health` for service status.
 
-## Configuration
+## Environment variables
 
 | Variable | Required | Description |
 |---|:---:|---|
-| `DATABASE_URL` | Yes | PostgreSQL connection string used by Prisma. |
-| `JWT_SECRET` | Yes | Random signing secret; use at least 32 characters. |
-| `JWT_EXPIRES_IN` | No | JWT lifetime; defaults to `7d`. |
-| `PORT` | No | HTTP port; defaults to `3000`. |
-| `STRIPE_SECRET_KEY` | For payments | Stripe secret API key. Use a test key locally. |
-| `STRIPE_WEBHOOK_SECRET` | For webhooks | Signing secret from Stripe CLI or webhook configuration. |
-| `CLIENT_URL` | No | Base URL used for Stripe success/cancel redirects; defaults to localhost. |
-| `CORS_ORIGINS` | No | Comma-separated allowed browser origins. Empty disables cross-origin browser access. |
-| `ADMIN_EMAIL` | For seed | Admin email created or updated by the seed script. |
+| `DATABASE_URL` | Yes | PostgreSQL connection string for Prisma. |
+| `JWT_SECRET` | Yes | Token signing secret; use at least 32 random characters. |
+| `JWT_EXPIRES_IN` | No | JWT lifetime; default `7d`. |
+| `PORT` | No | HTTP port; default `3000`. |
+| `STRIPE_SECRET_KEY` | For payments | Stripe secret API key; use a test key locally. |
+| `STRIPE_WEBHOOK_SECRET` | For webhooks | Stripe CLI/dashboard webhook signing secret. |
+| `CLIENT_URL` | No | Base URL used for Stripe return links. |
+| `CORS_ORIGINS` | No | Comma-separated allowed browser origins. |
+| `ADMIN_EMAIL` | For seed | Admin email; defaults to `admin@fixitnow.local`. |
 | `ADMIN_PASSWORD` | For seed | Admin password; at least 12 characters. Required in production. |
 
-Do not commit `.env` or use development credentials in production.
+Keep `.env` private and never deploy the development admin password.
 
 ## API documentation
 
 - Swagger UI: `GET /api-docs`
 - OpenAPI JSON: `GET /openapi.json`
-- Health check: `GET /health`
+- Health: `GET /health`
 
-All routes below are relative to the API base URL `http://localhost:3000`.
+All routes below are relative to `http://localhost:3000`.
 
-## API overview
+### Roles
 
-### Marketplaces and roles
+| Role | Permissions |
+|---|---|
+| `CUSTOMER` | Browse services and technicians, create/cancel bookings, pay, and review completed jobs. |
+| `TECHNICIAN` | Manage technician profile, services, availability, and assigned bookings. |
+| `ADMIN` | Manage users, listings, bookings, and service categories. |
 
-| Marketplace | Base path | Customer role | Provider role |
-|---|---|---|---|
-| RentNest | `/api/rentnest` | `TENANT` | `LANDLORD` |
-| GearUp | `/api/gearup` | `CUSTOMER` | `PROVIDER` |
-| FixItNow | `/api/fixitnow` | `CUSTOMER` | `TECHNICIAN` |
+Registration payloads must use `"domain": "FIXITNOW"` and role `CUSTOMER` or `TECHNICIAN`. Protected routes require:
 
-Registration requires a `domain` and a role allowed for that domain. A user account belongs to one marketplace. The seeded `ADMIN` account is global.
+```http
+Authorization: Bearer <JWT>
+```
 
 ### Authentication
 
@@ -128,113 +109,98 @@ Registration requires a `domain` and a role allowed for that domain. A user acco
 | `GET` | `/api/auth/me` | Authenticated |
 | `PATCH` | `/api/auth/me` | Authenticated |
 
-Send the returned token on protected routes:
+### Services and technicians
 
-```http
-Authorization: Bearer <JWT>
-```
+| Method | Path | Access | Description |
+|---|---|---|---|
+| `GET` | `/api/fixitnow/categories` | Public | List service categories. |
+| `GET` | `/api/fixitnow/listings` | Public | Search services by `categoryId`, `location`, `q`, `minPrice`, `maxPrice`; supports `page` and `limit`. |
+| `GET` | `/api/fixitnow/listings/:id` | Public | Service details and reviews. |
+| `GET` | `/api/fixitnow/technicians` | Public | Find active technicians and their services. |
+| `GET` | `/api/fixitnow/technicians/:id` | Public | Get technician profile and services. |
+| `GET` | `/api/fixitnow/provider/listings` | Technician | List the signed-in technician's service listings. |
+| `POST` | `/api/fixitnow/provider/listings` | Technician | Create a service listing. |
+| `PUT` | `/api/fixitnow/provider/listings/:id` | Listing owner | Update a service listing. |
+| `DELETE` | `/api/fixitnow/provider/listings/:id` | Listing owner | Delete a listing without active bookings. |
+| `PUT` | `/api/fixitnow/technician/profile` | Technician | Update name, bio, skills, experience, and contact details. |
+| `PUT` | `/api/fixitnow/technician/availability` | Technician | Replace availability slots. |
 
-Example registration:
+Listing creation requires `categoryId`, `name`, `description`, `location`, and positive `price`. The default price unit is `hour`; `booking` is also supported.
+
+### Bookings and reviews
+
+| Method | Path | Access | Description |
+|---|---|---|---|
+| `POST` | `/api/fixitnow/bookings` | Customer | Request a technician booking. |
+| `GET` | `/api/fixitnow/bookings` | Customer | List the signed-in customer's bookings. |
+| `GET` | `/api/fixitnow/bookings/:id` | Booking owner | Get booking details. |
+| `PATCH` | `/api/fixitnow/bookings/:id/cancel` | Customer | Cancel an eligible booking. |
+| `GET` | `/api/fixitnow/provider/bookings` | Technician | List incoming bookings. |
+| `PATCH` | `/api/fixitnow/provider/bookings/:id` | Booking technician | Accept, decline, or update booking status. |
+| `POST` | `/api/fixitnow/reviews` | Customer | Review a completed booking. |
+
+Booking requests require `listingId`, future ISO 8601 `startsAt` and `endsAt` timestamps, and may include `notes`. The selected time must fit inside a technician availability slot.
+
+Technician status transitions:
+
+- `REQUESTED` → `ACCEPTED` or `DECLINED`
+- `PAID` → `IN_PROGRESS`
+- `IN_PROGRESS` → `COMPLETED`
+
+Customers may cancel `REQUESTED`, `ACCEPTED`, or `PAID` bookings. Cancelling a paid booking requests a Stripe refund.
+
+### Payments
+
+| Method | Path | Access | Description |
+|---|---|---|---|
+| `POST` | `/api/payments/create` | Booking customer | Create a Stripe Checkout session after technician acceptance. |
+| `POST` | `/api/payments/confirm` | Booking customer | Verify Checkout status with Stripe. |
+| `GET` | `/api/payments` | Authenticated customer | List payment history. |
+| `GET` | `/api/payments/:id` | Payment owner | Get payment details. |
+| `POST` | `/api/payments/webhook` | Stripe signature | Receive signed Stripe events. |
+
+Payments are charged in USD. Use Stripe's server-verified payment status; a browser redirect alone is not proof of payment.
+
+### Admin
+
+All admin endpoints require an `ADMIN` token.
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/api/fixitnow/admin/users` | List users. |
+| `PATCH` | `/api/fixitnow/admin/users/:id` | Set user status to `ACTIVE` or `SUSPENDED`. |
+| `GET` | `/api/fixitnow/admin/listings` | List service listings. |
+| `GET` | `/api/fixitnow/admin/bookings` | List bookings. |
+| `GET` | `/api/fixitnow/admin/categories` | List categories. |
+| `POST` | `/api/fixitnow/admin/categories` | Create a category using `name` and slug-formatted `slug`. |
+
+### Example requests
+
+Register a customer:
 
 ```json
 {
   "name": "Avery Customer",
   "email": "avery@example.com",
   "password": "a-strong-password",
-  "domain": "GEARUP",
+  "domain": "FIXITNOW",
   "role": "CUSTOMER",
   "location": "Dhaka"
 }
 ```
 
-### Marketplace routes
-
-Replace `{marketplace}` with `rentnest`, `gearup`, or `fixitnow`.
-
-| Method | Path | Access | Description |
-|---|---|---|---|
-| `GET` | `/api/{marketplace}/categories` | Public | List categories for that marketplace. |
-| `GET` | `/api/{marketplace}/listings` | Public | Search available listings. Supports `categoryId`, `location`, `q`, `minPrice`, `maxPrice`, `page`, and `limit`. |
-| `GET` | `/api/{marketplace}/listings/:id` | Public | Listing details and reviews. |
-| `POST` | `/api/{marketplace}/bookings` | Customer | Request a booking. |
-| `GET` | `/api/{marketplace}/bookings` | Customer | List the signed-in customer's bookings. |
-| `GET` | `/api/{marketplace}/bookings/:id` | Booking owner | Get a booking. |
-| `PATCH` | `/api/{marketplace}/bookings/:id/cancel` | Booking owner | Cancel an eligible booking. |
-| `GET` | `/api/{marketplace}/provider/listings` | Provider | List the provider's listings. |
-| `POST` | `/api/{marketplace}/provider/listings` | Provider | Create a listing. |
-| `PUT` | `/api/{marketplace}/provider/listings/:id` | Listing owner | Update a listing. |
-| `DELETE` | `/api/{marketplace}/provider/listings/:id` | Listing owner | Delete a listing without active bookings. |
-| `GET` | `/api/{marketplace}/provider/bookings` | Provider | List incoming bookings. |
-| `PATCH` | `/api/{marketplace}/provider/bookings/:id` | Booking provider | Apply a valid booking status transition. |
-| `POST` | `/api/{marketplace}/reviews` | Customer | Review an eligible completed booking. |
-
-Additional FixItNow routes:
-
-| Method | Path | Access | Description |
-|---|---|---|---|
-| `GET` | `/api/fixitnow/technicians` | Public | Find active technicians and their services. |
-| `GET` | `/api/fixitnow/technicians/:id` | Public | Get a technician profile and services. |
-| `PUT` | `/api/fixitnow/technician/profile` | Technician | Update the technician profile. |
-| `PUT` | `/api/fixitnow/technician/availability` | Technician | Replace availability slots. |
-
-Admin routes exist under each marketplace prefix:
-
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/api/{marketplace}/admin/users` | List users; optional `domain` filter. |
-| `PATCH` | `/api/{marketplace}/admin/users/:id` | Set a user's status to `ACTIVE` or `SUSPENDED`. |
-| `GET` | `/api/{marketplace}/admin/listings` | List marketplace listings; optional `domain` filter. |
-| `GET` | `/api/{marketplace}/admin/bookings` | List marketplace bookings; optional `domain` filter. |
-| `GET` | `/api/{marketplace}/admin/categories` | List marketplace categories. |
-| `POST` | `/api/{marketplace}/admin/categories` | Create a category for that marketplace. |
-
-Admin routes require a global `ADMIN` token. Use pagination parameters `page` and `limit` where supported; `limit` must be between 1 and 100.
-
-### Payments
-
-| Method | Path | Access | Description |
-|---|---|---|---|
-| `POST` | `/api/payments/create` | Authenticated booking customer | Create a Stripe Checkout session after the provider accepts the booking. |
-| `POST` | `/api/payments/confirm` | Authenticated booking customer | Verify the Checkout session directly with Stripe. |
-| `GET` | `/api/payments` | Authenticated customer | List payment history. |
-| `GET` | `/api/payments/:id` | Payment owner | Get payment details. |
-| `POST` | `/api/payments/webhook` | Stripe signature | Receive signed Stripe events. |
-
-### Request and response examples
-
-Create a listing (provider token required):
-
-```http
-POST /api/gearup/provider/listings
-Authorization: Bearer <JWT>
-Content-Type: application/json
-```
+Create a booking:
 
 ```json
 {
-  "categoryId": "<gearup-category-id>",
-  "name": "Mountain bike",
-  "description": "A well-maintained bike for local trails.",
-  "location": "Dhaka",
-  "price": 25,
-  "priceUnit": "day",
-  "stock": 2
-}
-```
-
-Create a booking (customer token required):
-
-```json
-{
-  "listingId": "<listing-id>",
+  "listingId": "<service-listing-id>",
   "startsAt": "2027-01-15T09:00:00+06:00",
-  "endsAt": "2027-01-17T09:00:00+06:00",
-  "quantity": 1,
-  "notes": "Please confirm pickup details."
+  "endsAt": "2027-01-15T10:00:00+06:00",
+  "notes": "Please call before arriving."
 }
 ```
 
-Successful responses use `{ "success": true, "message": "...", "data": ... }`. Errors use:
+Successful responses use `{ "success": true, "message": "...", "data": ... }`. Errors use the consistent shape:
 
 ```json
 {
@@ -246,73 +212,48 @@ Successful responses use `{ "success": true, "message": "...", "data": ... }`. E
 }
 ```
 
-## Typical workflow
+## Stripe webhook testing
 
-1. Register a customer and a provider for the same marketplace; log in to receive their JWTs.
-2. As admin, create categories at `/api/{marketplace}/admin/categories`, or use the seeded defaults.
-3. As provider, create a listing. For FixItNow, set a profile and availability first.
-4. As customer, browse listings and create a booking using ISO 8601 start/end timestamps.
-5. As provider, accept the booking using the marketplace's allowed status transition.
-6. As customer, create a Stripe Checkout session, pay, then confirm or rely on the webhook.
-7. Complete the booking as provider, then submit a review as customer.
-
-Provider booking status transitions:
-
-| Marketplace | Transition sequence |
-|---|---|
-| RentNest | `REQUESTED` → `APPROVED` or `REJECTED`; paid requests can become `ACTIVE` → `COMPLETED`. |
-| GearUp | `REQUESTED` → `CONFIRMED` or `DECLINED`; paid orders become `PICKED_UP` → `RETURNED`. |
-| FixItNow | `REQUESTED` → `ACCEPTED` or `DECLINED`; paid jobs become `IN_PROGRESS` → `COMPLETED`. |
-
-Customers can cancel unpaid eligible bookings. FixItNow also allows cancellation after payment; that flow requests a Stripe refund. GearUp and RentNest bookings cannot be cancelled by the customer after payment.
-
-## Payments and webhooks
-
-Payments are processed with Stripe Checkout in **USD**. Payment creation is available only after provider approval/confirmation. The server verifies payment status with Stripe; do not treat the browser redirect as proof of payment.
-
-For local webhook testing:
-
-1. Configure `STRIPE_SECRET_KEY` in `.env`.
-2. Start the API.
-3. Install and authenticate the Stripe CLI, then forward events:
+1. Set `STRIPE_SECRET_KEY` in `.env` and start the API.
+2. Run the Stripe CLI listener:
 
    ```sh
    stripe listen --forward-to localhost:3000/api/payments/webhook
    ```
 
-4. Copy the CLI's `whsec_...` signing secret into `STRIPE_WEBHOOK_SECRET` and restart the API.
+3. Copy the printed `whsec_...` secret to `STRIPE_WEBHOOK_SECRET` and restart the API.
 
-The webhook endpoint requires the exact raw request body and a valid `Stripe-Signature` header. Configure the same endpoint and event types in the production Stripe Dashboard when deployed.
+The endpoint verifies Stripe's signature against the raw request body. Configure `/api/payments/webhook` with the matching events and signing secret in the Stripe Dashboard for production.
 
 ## Database and seed data
 
-The Prisma schema is in [`prisma/schema.prisma`](./prisma/schema.prisma). It models users, marketplace categories, listings, bookings, payments, reviews, and technician availability.
+The schema is in [`prisma/schema.prisma`](./prisma/schema.prisma). It contains FixItNow users, service categories, service listings, bookings, payments, reviews, and technician availability.
 
-Run migrations with:
+Apply migrations locally:
 
 ```sh
 npx prisma migrate dev --name <migration-name>
 ```
 
-Seed default categories and an admin user with:
+Seed default plumbing, electrical, cleaning, and painting categories and an admin:
 
 ```sh
 npm run db:seed
 ```
 
-By default, the development seed account is `admin@marketplace.local` / `Admin123!ChangeMe`. Override it with `ADMIN_EMAIL` and `ADMIN_PASSWORD`. **Change the defaults before sharing or deploying the service.** Production seeding refuses to run unless both environment variables are set.
+The development seed account defaults to `admin@fixitnow.local` / `Admin123!ChangeMe`. Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` to override it. The production seed requires both variables and a password of at least 12 characters; replace the development credentials before deployment.
 
-## Scripts and checks
+## Scripts
 
 | Command | Purpose |
 |---|---|
-| `npm run dev` | Run the API with automatic reload. |
+| `npm run dev` | Run with automatic reload. |
 | `npm run build` | Compile TypeScript into `dist/`. |
 | `npm start` | Start the compiled API. |
-| `npm test` | Run the API smoke test. |
+| `npm test` | Run API smoke tests. |
 | `npm run db:generate` | Generate Prisma Client. |
 | `npm run db:migrate` | Run Prisma's development migration command. |
-| `npm run db:seed` | Seed categories and the admin account. |
+| `npm run db:seed` | Seed admin and FixItNow categories. |
 
 Before deploying, run:
 
@@ -322,19 +263,11 @@ npm run build
 npm audit
 ```
 
-## Deployment notes
+## Deployment
 
-- Set all production environment variables in the hosting provider's secret manager.
-- Provision PostgreSQL and apply committed migrations with `npx prisma migrate deploy`.
-- Build with `npm run build` and start with `npm start`.
-- Configure Stripe webhook delivery to `/api/payments/webhook`; set its signing secret in `STRIPE_WEBHOOK_SECRET`.
-- Restrict `CORS_ORIGINS` to the actual frontend origins.
-- Replace development admin credentials and use a strong, unique JWT secret.
-
-This repository contains the backend implementation and local documentation. A live API URL, public documentation URL, and demo video must be added after deployment/recording.
-
-## Assignment references
-
-- [RentNest assignment](./1-RentNest.md)
-- [GearUp assignment](./2-GearUp.md)
-- [FixItNow assignment](./3-FixItNow.md)
+- Configure production secrets in your hosting provider.
+- Provision PostgreSQL and apply migrations with `npx prisma migrate deploy`.
+- Build with `npm run build`; start with `npm start`.
+- Configure Stripe webhook delivery and its signing secret.
+- Restrict `CORS_ORIGINS` to approved browser origins.
+- Replace development admin credentials and set a strong, unique JWT secret.

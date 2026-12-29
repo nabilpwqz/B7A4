@@ -1,8 +1,8 @@
 {
-  "name": "b7a4-marketplace-api",
+  "name": "b7a4-fixitnow-api",
   "version": "1.0.0",
   "private": true,
-  "description": "A shared backend for RentNest, GearUp, and FixItNow",
+  "description": "FixItNow home-services marketplace API",
   "main": "dist/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",

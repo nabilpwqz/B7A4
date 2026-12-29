@@ -6,23 +6,8 @@ import { prisma } from "./db";
 import { ApiError } from "./errors";
 import { cancelBookingPayment } from "./payments";
 
-const domainNames: Record<string, Domain> = {
-  rentnest: "RENTNEST",
-  gearup: "GEARUP",
-  fixitnow: "FIXITNOW",
-};
-
-const providerRoles: Record<Domain, Role> = {
-  RENTNEST: "LANDLORD",
-  GEARUP: "PROVIDER",
-  FIXITNOW: "TECHNICIAN",
-};
-
-const customerRoles: Record<Domain, Role> = {
-  RENTNEST: "TENANT",
-  GEARUP: "CUSTOMER",
-  FIXITNOW: "CUSTOMER",
-};
+const providerRole: Role = "TECHNICIAN";
+const customerRole: Role = "CUSTOMER";
 
 const listingInputSchema = z.object({
   categoryId: z.string().min(1),
@@ -30,7 +15,7 @@ const listingInputSchema = z.object({
   description: z.string().trim().min(10).max(5000),
   location: z.string().trim().min(2).max(150),
   price: z.coerce.number().positive().max(1_000_000),
-  priceUnit: z.enum(["day", "hour", "booking"]).optional(),
+  priceUnit: z.enum(["hour", "booking"]).optional(),
   stock: z.coerce.number().int().positive().max(100_000).default(1),
   available: z.boolean().default(true),
   details: z.record(z.string(), z.unknown()).optional(),
@@ -90,14 +75,6 @@ function routeId(req: Request) {
 
 function roleGuard(domain: Domain, role: Role) {
   return [authenticate, requireDomain(domain), requireRoles(role)];
-}
-
-function roleForProvider(domain: Domain) {
-  return providerRoles[domain];
-}
-
-function rolesForDomain(domain: Domain) {
-  return [providerRoles[domain], customerRoles[domain]] as Role[];
 }
 
 function createListingReadRouter(domain: Domain) {
@@ -165,7 +142,7 @@ function createListingReadRouter(domain: Domain) {
 
 function createProviderRouter(domain: Domain) {
   const router = Router();
-  const role = roleForProvider(domain);
+  const role = providerRole;
   router.use(authenticate, requireDomain(domain), requireRoles(role));
 
   router.get("/listings", async (req, res) => {
@@ -189,11 +166,11 @@ function createProviderRouter(domain: Domain) {
   router.post("/listings", async (req, res) => {
     const input = listingInputSchema.parse(req.body);
     const category = await prisma.category.findFirst({ where: { id: input.categoryId, domain } });
-    if (!category) throw new ApiError(400, "Category does not belong to this marketplace");
+    if (!category) throw new ApiError(400, "Category does not belong to FixItNow");
     const listing = await prisma.listing.create({
       data: {
         ...input,
-        priceUnit: input.priceUnit ?? (domain === "FIXITNOW" ? "hour" : "day"),
+        priceUnit: input.priceUnit ?? "hour",
         details: input.details as Prisma.InputJsonValue | undefined,
         domain,
         ownerId: req.user!.id,
@@ -210,7 +187,7 @@ function createProviderRouter(domain: Domain) {
     if (!existing) throw new ApiError(404, "Listing not found");
     if (input.categoryId) {
       const category = await prisma.category.findFirst({ where: { id: input.categoryId, domain } });
-      if (!category) throw new ApiError(400, "Category does not belong to this marketplace");
+      if (!category) throw new ApiError(400, "Category does not belong to FixItNow");
     }
     const updated = await prisma.listing.update({
       where: { id: existing.id },
@@ -224,7 +201,7 @@ function createProviderRouter(domain: Domain) {
     const existing = await prisma.listing.findFirst({ where: { id: routeId(req), domain, ownerId: req.user!.id } });
     if (!existing) throw new ApiError(404, "Listing not found");
     const activeBooking = await prisma.booking.findFirst({
-      where: { listingId: existing.id, status: { notIn: ["REJECTED", "DECLINED", "CANCELLED", "COMPLETED", "RETURNED"] } },
+      where: { listingId: existing.id, status: { notIn: ["DECLINED", "CANCELLED", "COMPLETED"] } },
     });
     if (activeBooking) throw new ApiError(409, "A listing with active bookings cannot be deleted");
     await prisma.listing.delete({ where: { id: existing.id } });
@@ -256,11 +233,11 @@ function createProviderRouter(domain: Domain) {
       where: { id: routeId(req), domain, providerId: req.user!.id },
     });
     if (!booking) throw new ApiError(404, "Booking not found");
-    const allowed = domain === "RENTNEST"
-      ? { REQUESTED: ["APPROVED", "REJECTED"], PAID: ["ACTIVE", "COMPLETED"], ACTIVE: ["COMPLETED"] }
-      : domain === "GEARUP"
-        ? { REQUESTED: ["CONFIRMED", "DECLINED"], PAID: ["PICKED_UP"], PICKED_UP: ["RETURNED"] }
-        : { REQUESTED: ["ACCEPTED", "DECLINED"], PAID: ["IN_PROGRESS"], IN_PROGRESS: ["COMPLETED"] };
+    const allowed = {
+      REQUESTED: ["ACCEPTED", "DECLINED"],
+      PAID: ["IN_PROGRESS"],
+      IN_PROGRESS: ["COMPLETED"],
+    };
     const targets = allowed[booking.status as keyof typeof allowed] as BookingStatus[] | undefined;
     if (!targets?.includes(status)) throw new ApiError(409, `Cannot change booking from ${booking.status} to ${status}`);
     const updated = await prisma.booking.update({
@@ -273,13 +250,9 @@ function createProviderRouter(domain: Domain) {
   return router;
 }
 
-function getBookingStatusForDomain(domain: Domain) {
-  return domain === "RENTNEST" ? "APPROVED" : domain === "GEARUP" ? "CONFIRMED" : "ACCEPTED";
-}
-
 function createBookingRouter(domain: Domain) {
   const router = Router();
-  router.use(authenticate, requireDomain(domain), requireRoles(customerRoles[domain]));
+  router.use(authenticate, requireDomain(domain), requireRoles(customerRole));
 
   router.post("/", async (req, res) => {
     const input = bookingInputSchema.parse(req.body);
@@ -287,16 +260,15 @@ function createBookingRouter(domain: Domain) {
     const endsAt = input.endsAt ? new Date(input.endsAt) : null;
     if (startsAt <= new Date()) throw new ApiError(400, "startsAt must be in the future");
     if (endsAt && endsAt <= startsAt) throw new ApiError(400, "endsAt must be later than startsAt");
-    if (domain !== "FIXITNOW" && !endsAt) throw new ApiError(400, "endsAt is required for rental bookings");
-    if (domain === "FIXITNOW" && !endsAt) throw new ApiError(400, "endsAt is required for service bookings");
+    if (!endsAt) throw new ApiError(400, "endsAt is required for service bookings");
 
     const listing = await prisma.listing.findFirst({ where: { id: input.listingId, domain, available: true } });
     if (!listing) throw new ApiError(404, "Available listing not found");
     if (listing.ownerId === req.user!.id) throw new ApiError(400, "You cannot book your own listing");
 
-    const duration = !endsAt || listing.priceUnit === "booking"
+    const duration = listing.priceUnit === "booking"
       ? 1
-      : Math.max(1, Math.ceil((endsAt.getTime() - startsAt.getTime()) / (listing.priceUnit === "hour" ? 3_600_000 : 86_400_000)));
+      : Math.max(1, Math.ceil((endsAt.getTime() - startsAt.getTime()) / 3_600_000));
     const totalAmount = Number(listing.price) * input.quantity * duration;
     if (!Number.isFinite(totalAmount) || totalAmount <= 0) throw new ApiError(400, "Booking amount is invalid");
 
@@ -304,7 +276,7 @@ function createBookingRouter(domain: Domain) {
       const overlaps = await tx.booking.findMany({
         where: {
           listingId: listing.id,
-          status: { notIn: ["REJECTED", "DECLINED", "CANCELLED", "COMPLETED", "RETURNED"] },
+          status: { notIn: ["DECLINED", "CANCELLED", "COMPLETED"] },
           startsAt: { lt: endsAt! },
           endsAt: { gt: startsAt },
         },
@@ -315,12 +287,10 @@ function createBookingRouter(domain: Domain) {
         throw new ApiError(409, "This listing is not available for the selected dates and quantity");
       }
 
-      if (domain === "FIXITNOW") {
-        const slot = await tx.availabilitySlot.findFirst({
-          where: { userId: listing.ownerId, startsAt: { lte: startsAt }, endsAt: { gte: endsAt! } },
-        });
-        if (!slot) throw new ApiError(409, "Technician is not available for this time slot");
-      }
+      const slot = await tx.availabilitySlot.findFirst({
+        where: { userId: listing.ownerId, startsAt: { lte: startsAt }, endsAt: { gte: endsAt! } },
+      });
+      if (!slot) throw new ApiError(409, "Technician is not available for this time slot");
 
       return tx.booking.create({
         data: {
@@ -371,20 +341,19 @@ function createBookingRouter(domain: Domain) {
   router.patch("/:id/cancel", async (req, res) => {
     const booking = await prisma.booking.findFirst({ where: { id: routeId(req), domain, customerId: req.user!.id } });
     if (!booking) throw new ApiError(404, "Booking not found");
-    const cancellable = domain === "FIXITNOW"
-      ? ["REQUESTED", "ACCEPTED", "PAID"]
-      : ["REQUESTED", "APPROVED", "CONFIRMED"];
+    const cancellable = ["REQUESTED", "ACCEPTED", "PAID"];
     if (!cancellable.includes(booking.status)) {
       throw new ApiError(409, "This booking can no longer be cancelled");
     }
-    await cancelBookingPayment(booking.id, domain === "FIXITNOW");
+    await cancelBookingPayment(booking.id, true);
     const updated = await prisma.booking.update({ where: { id: booking.id }, data: { status: "CANCELLED" } });
     success(res, "Booking cancelled", updated);
   });
   return router;
 }
 
-export function createMarketplaceRouter(domain: Domain) {
+export function createFixItNowRouter() {
+  const domain: Domain = "FIXITNOW";
   const router = Router();
   router.get("/categories", async (_req, res) => {
     const categories = await prisma.category.findMany({ where: { domain }, orderBy: { name: "asc" } });
@@ -395,7 +364,7 @@ export function createMarketplaceRouter(domain: Domain) {
   router.use("/bookings", createBookingRouter(domain));
   router.use("/provider", createProviderRouter(domain));
 
-  router.get("/technicians", domain === "FIXITNOW" ? async (req, res) => {
+  router.get("/technicians", async (req, res) => {
     const page = pagination(req.query);
     const where = { role: "TECHNICIAN" as const, domain, status: "ACTIVE" as const };
     const [items, total] = await prisma.$transaction([
@@ -415,9 +384,9 @@ export function createMarketplaceRouter(domain: Domain) {
       items,
       pagination: { page: page.page, limit: page.limit, total, pages: Math.ceil(total / page.limit) },
     });
-  } : (_req, _res) => { throw new ApiError(404, "Route not found"); });
+  });
 
-  router.get("/technicians/:id", domain === "FIXITNOW" ? async (req, res) => {
+  router.get("/technicians/:id", async (req, res) => {
     const technician = await prisma.user.findFirst({
       where: { id: routeId(req), domain, role: "TECHNICIAN", status: "ACTIVE" },
       select: {
@@ -427,10 +396,9 @@ export function createMarketplaceRouter(domain: Domain) {
     });
     if (!technician) throw new ApiError(404, "Technician not found");
     success(res, "Technician retrieved", technician);
-  } : (_req, _res) => { throw new ApiError(404, "Route not found"); });
+  });
 
   router.put("/technician/profile", ...roleGuard("FIXITNOW", "TECHNICIAN"), async (req, res) => {
-    if (domain !== "FIXITNOW") throw new ApiError(404, "Route not found");
     const input = profileSchema.parse(req.body);
     if (Object.keys(input).length === 0) throw new ApiError(400, "Provide at least one profile field");
     const user = await prisma.user.update({
@@ -442,7 +410,6 @@ export function createMarketplaceRouter(domain: Domain) {
   });
 
   router.put("/technician/availability", ...roleGuard("FIXITNOW", "TECHNICIAN"), async (req, res) => {
-    if (domain !== "FIXITNOW") throw new ApiError(404, "Route not found");
     const { slots } = availabilitySchema.parse(req.body);
     const parsedSlots = slots.map((slot) => ({ startsAt: new Date(slot.startsAt), endsAt: new Date(slot.endsAt) }));
     for (const slot of parsedSlots) {
@@ -477,14 +444,14 @@ export function createMarketplaceRouter(domain: Domain) {
     success(res, "Technician availability updated", saved);
   });
 
-  router.post("/reviews", authenticate, requireDomain(domain), requireRoles(customerRoles[domain]), async (req, res) => {
+  router.post("/reviews", authenticate, requireDomain(domain), requireRoles(customerRole), async (req, res) => {
     const input = reviewSchema.parse(req.body);
     const booking = await prisma.booking.findFirst({
       where: {
         id: input.bookingId,
         domain,
         customerId: req.user!.id,
-        status: domain === "GEARUP" ? "RETURNED" : "COMPLETED",
+        status: "COMPLETED",
       },
     });
     if (!booking) throw new ApiError(404, "Completed booking not found for this customer");
@@ -500,7 +467,7 @@ export function createMarketplaceRouter(domain: Domain) {
   router.get("/admin/users", authenticate, requireRoles("ADMIN"), async (req, res) => {
     const page = pagination(req.query);
     const users = await prisma.user.findMany({
-      where: req.query.domain ? { domain: z.enum(["RENTNEST", "GEARUP", "FIXITNOW"]).parse(req.query.domain) } : {},
+      where: { domain },
       select: { id: true, name: true, email: true, role: true, domain: true, status: true, createdAt: true },
       orderBy: { createdAt: "desc" },
       skip: page.skip,
@@ -525,7 +492,7 @@ export function createMarketplaceRouter(domain: Domain) {
   router.get("/admin/listings", authenticate, requireRoles("ADMIN"), async (req, res) => {
     const page = pagination(req.query);
     const items = await prisma.listing.findMany({
-      where: req.query.domain ? { domain: z.enum(["RENTNEST", "GEARUP", "FIXITNOW"]).parse(req.query.domain) } : { domain },
+      where: { domain },
       include: { category: true, owner: { select: { id: true, name: true, email: true } } },
       orderBy: { createdAt: "desc" },
       skip: page.skip,
@@ -537,7 +504,7 @@ export function createMarketplaceRouter(domain: Domain) {
   router.get("/admin/bookings", authenticate, requireRoles("ADMIN"), async (req, res) => {
     const page = pagination(req.query);
     const items = await prisma.booking.findMany({
-      where: req.query.domain ? { domain: z.enum(["RENTNEST", "GEARUP", "FIXITNOW"]).parse(req.query.domain) } : { domain },
+      where: { domain },
       include: { customer: { select: { id: true, name: true, email: true } }, provider: { select: { id: true, name: true, email: true } }, listing: true, payment: true },
       orderBy: { createdAt: "desc" },
       skip: page.skip,
@@ -558,12 +525,3 @@ export function createMarketplaceRouter(domain: Domain) {
   return router;
 }
 
-export function domainFromName(name: string) {
-  const domain = domainNames[name.toLowerCase()];
-  if (!domain) throw new ApiError(404, "Marketplace not found");
-  return domain;
-}
-
-export function supportedDomains() {
-  return Object.keys(domainNames);
-}

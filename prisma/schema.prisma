@@ -8,16 +8,11 @@ datasource db {
 }
 
 enum Domain {
-  RENTNEST
-  GEARUP
   FIXITNOW
 }
 
 enum Role {
-  TENANT
-  LANDLORD
   CUSTOMER
-  PROVIDER
   TECHNICIAN
   ADMIN
 }
@@ -29,18 +24,12 @@ enum AccountStatus {
 
 enum BookingStatus {
   REQUESTED
-  APPROVED
-  REJECTED
-  CONFIRMED
+  ACCEPTED
   DECLINED
   PAID
-  PICKED_UP
-  RETURNED
-  ACCEPTED
   IN_PROGRESS
   COMPLETED
   CANCELLED
-  ACTIVE
 }
 
 enum PaymentStatus {
@@ -95,7 +84,7 @@ model Listing {
   description String
   location    String
   price       Decimal   @db.Decimal(10, 2)
-  priceUnit   String    @default("day")
+  priceUnit   String    @default("hour")
   stock       Int       @default(1)
   available   Boolean   @default(true)
   details     Json?

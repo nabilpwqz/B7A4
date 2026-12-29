@@ -7,18 +7,14 @@ import { config } from "./config";
 import { prisma } from "./db";
 import { ApiError } from "./errors";
 
-const domainRoles: Record<Domain, Role[]> = {
-  RENTNEST: ["TENANT", "LANDLORD"],
-  GEARUP: ["CUSTOMER", "PROVIDER"],
-  FIXITNOW: ["CUSTOMER", "TECHNICIAN"],
-};
+const fixItNowRoles: Role[] = ["CUSTOMER", "TECHNICIAN"];
 
 export const registerSchema = z.object({
   name: z.string().trim().min(2).max(100),
   email: z.email().transform((value) => value.toLowerCase()),
   password: z.string().min(8).max(128),
-  domain: z.enum(["RENTNEST", "GEARUP", "FIXITNOW"]),
-  role: z.enum(["TENANT", "LANDLORD", "CUSTOMER", "PROVIDER", "TECHNICIAN"]),
+  domain: z.literal("FIXITNOW"),
+  role: z.enum(["CUSTOMER", "TECHNICIAN"]),
   phone: z.string().trim().max(30).optional(),
   location: z.string().trim().max(150).optional(),
 });
@@ -68,8 +64,8 @@ export function publicUser(user: {
 
 export async function register(req: Request, res: Response) {
   const input = registerSchema.parse(req.body);
-  if (!domainRoles[input.domain].includes(input.role)) {
-    throw new ApiError(400, `Role ${input.role} is not available in ${input.domain}`);
+  if (!fixItNowRoles.includes(input.role)) {
+    throw new ApiError(400, `Role ${input.role} is not available in FixItNow`);
   }
   const existing = await prisma.user.findUnique({ where: { email: input.email } });
   if (existing) throw new ApiError(409, "An account with this email already exists");
@@ -158,7 +154,7 @@ export function requireDomain(domain: Domain) {
   return (req: Request, _res: Response, next: NextFunction) => {
     if (!req.user) return next(new ApiError(401, "Authentication is required"));
     if (req.user.role !== "ADMIN" && req.user.domain !== domain) {
-      return next(new ApiError(403, "This account cannot access another marketplace"));
+      return next(new ApiError(403, "This account cannot access FixItNow"));
     }
     next();
   };

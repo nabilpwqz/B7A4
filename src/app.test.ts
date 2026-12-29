@@ -13,18 +13,13 @@ test("health, API documentation, and validation responses are available", async 
   try {
     const health = await fetch(`${baseUrl}/health`);
     assert.equal(health.status, 200);
-    assert.deepEqual((await health.json() as { data: { marketplaces: string[] } }).data.marketplaces, [
-      "rentnest",
-      "gearup",
-      "fixitnow",
-    ]);
+    assert.equal((await health.json() as { data: { marketplace: string } }).data.marketplace, "FIXITNOW");
 
     const docs = await fetch(`${baseUrl}/openapi.json`);
     assert.equal(docs.status, 200);
     const specification = await docs.json() as { paths: Record<string, unknown> };
-    assert.ok(specification.paths["/rentnest/listings"]);
-    assert.ok(specification.paths["/gearup/bookings"]);
     assert.ok(specification.paths["/fixitnow/technicians"]);
+    assert.ok(specification.paths["/fixitnow/bookings"]);
     assert.ok(specification.paths["/payments/webhook"]);
 
     const invalidRegistration = await fetch(`${baseUrl}/api/auth/register`, {

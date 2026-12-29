@@ -107,8 +107,7 @@ export function createPaymentRouter() {
     const { bookingId } = createSchema.parse(req.body);
     const booking = await prisma.booking.findFirst({ where: { id: bookingId, customerId: req.user!.id } });
     if (!booking) throw new ApiError(404, "Booking not found");
-    const requiredStatus = booking.domain === "RENTNEST" ? "APPROVED" : booking.domain === "GEARUP" ? "CONFIRMED" : "ACCEPTED";
-    if (booking.status !== requiredStatus) throw new ApiError(409, "The provider must accept this booking before payment");
+    if (booking.status !== "ACCEPTED") throw new ApiError(409, "The technician must accept this booking before payment");
 
     const existing = await prisma.payment.findUnique({ where: { bookingId } });
     if (existing?.status === "COMPLETED") throw new ApiError(409, "This booking has already been paid");

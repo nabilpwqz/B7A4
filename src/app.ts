@@ -6,7 +6,7 @@ import { authenticate, login, publicUser, register, updateProfile } from "./auth
 import { config } from "./config";
 import { prisma } from "./db";
 import { ApiError, errorHandler } from "./errors";
-import { createMarketplaceRouter, supportedDomains } from "./marketplaces";
+import { createFixItNowRouter } from "./fixitnow";
 import { openApiDocument } from "./openapi";
 import { createPaymentRouter, paymentWebhook } from "./payments";
 
@@ -17,7 +17,7 @@ app.use(helmet());
 app.use(cors({ origin: config.corsOrigins.length > 0 ? config.corsOrigins : false, credentials: true }));
 
 app.get("/health", (_req, res) => {
-  res.json({ success: true, message: "API is healthy", data: { marketplaces: supportedDomains() } });
+  res.json({ success: true, message: "FixItNow API is healthy", data: { marketplace: "FIXITNOW" } });
 });
 
 app.post("/api/payments/webhook", express.raw({ type: "application/json", limit: "1mb" }), paymentWebhook);
@@ -32,9 +32,7 @@ app.get("/api/auth/me", authenticate, async (req, res) => {
 });
 app.patch("/api/auth/me", authenticate, updateProfile);
 
-app.use("/api/rentnest", createMarketplaceRouter("RENTNEST"));
-app.use("/api/gearup", createMarketplaceRouter("GEARUP"));
-app.use("/api/fixitnow", createMarketplaceRouter("FIXITNOW"));
+app.use("/api/fixitnow", createFixItNowRouter());
 app.use("/api/payments", createPaymentRouter());
 
 app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(openApiDocument));
