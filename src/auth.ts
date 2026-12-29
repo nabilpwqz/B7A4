@@ -1,4 +1,4 @@
-﻿import bcrypt from "bcryptjs";
+import bcrypt from "bcryptjs";
 import type { Domain, Role } from "@prisma/client";
 import type { NextFunction, Request, Response } from "express";
 import jwt, { type JwtPayload } from "jsonwebtoken";
@@ -119,3 +119,51 @@ export async function updateProfile(req: Request, res: Response) {
       phone: true, location: true, bio: true, skills: true, experienceYears: true, createdAt: true,
     },
   });
+  res.json({ success: true, message: "Profile updated", data: user });
+}
+
+export async function authenticate(req: Request, _res: Response, next: NextFunction) {
+  try {
+    const header = req.header("authorization");
+    if (!header?.startsWith("Bearer ")) throw new ApiError(401, "Bearer token is required");
+    if (!config.jwtSecret || config.jwtSecret.length < 32) {
+      throw new Error("JWT_SECRET must be configured with at least 32 characters");
+    }
+    const decoded = jwt.verify(header.slice(7), config.jwtSecret);
+    if (typeof decoded === "string" || !("sub" in decoded)) {
+      throw new ApiError(401, "Invalid or expired token");
+    }
+    const user = await prisma.user.findUnique({ where: { id: decoded.sub as string } });
+    if (!user || user.status !== "ACTIVE") throw new ApiError(401, "Account is unavailable");
+    req.user = { id: user.id, email: user.email, role: user.role, domain: user.domain };
+    next();
+  } catch (error) {
+    if (error instanceof jwt.JsonWebTokenError || error instanceof jwt.TokenExpiredError) {
+      next(new ApiError(401, "Invalid or expired token"));
+      return;
+    }
+    next(error);
+  }
+}
+
+export function requireRoles(...roles: Role[]) {
+  return (req: Request, _res: Response, next: NextFunction) => {
+    if (!req.user) return next(new ApiError(401, "Authentication is required"));
+    if (!roles.includes(req.user.role)) return next(new ApiError(403, "You do not have permission to perform this action"));
+    next();
+  };
+}
+
+export function requireDomain(domain: Domain) {
+  return (req: Request, _res: Response, next: NextFunction) => {
+    if (!req.user) return next(new ApiError(401, "Authentication is required"));
+    if (req.user.role !== "ADMIN" && req.user.domain !== domain) {
+      return next(new ApiError(403, "This account cannot access another marketplace"));
+    }
+    next();
+  };
+}
+
+export function isValidTokenPayload(payload: string | JwtPayload) {
+  return typeof payload !== "string" && typeof payload.sub === "string";
+}
