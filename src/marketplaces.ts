@@ -279,3 +279,70 @@ function getBookingStatusForDomain(domain: Domain) {
 
 function createBookingRouter(domain: Domain) {
   const router = Router();
+  router.use(authenticate, requireDomain(domain), requireRoles(customerRoles[domain]));
+
+  router.post("/", async (req, res) => {
+    const input = bookingInputSchema.parse(req.body);
+    const startsAt = new Date(input.startsAt);
+    const endsAt = input.endsAt ? new Date(input.endsAt) : null;
+    if (startsAt <= new Date()) throw new ApiError(400, "startsAt must be in the future");
+    if (endsAt && endsAt <= startsAt) throw new ApiError(400, "endsAt must be later than startsAt");
+    if (domain !== "FIXITNOW" && !endsAt) throw new ApiError(400, "endsAt is required for rental bookings");
+    if (domain === "FIXITNOW" && !endsAt) throw new ApiError(400, "endsAt is required for service bookings");
+
+    const listing = await prisma.listing.findFirst({ where: { id: input.listingId, domain, available: true } });
+    if (!listing) throw new ApiError(404, "Available listing not found");
+    if (listing.ownerId === req.user!.id) throw new ApiError(400, "You cannot book your own listing");
+
+    const duration = !endsAt || listing.priceUnit === "booking"
+      ? 1
+      : Math.max(1, Math.ceil((endsAt.getTime() - startsAt.getTime()) / (listing.priceUnit === "hour" ? 3_600_000 : 86_400_000)));
+    const totalAmount = Number(listing.price) * input.quantity * duration;
+    if (!Number.isFinite(totalAmount) || totalAmount <= 0) throw new ApiError(400, "Booking amount is invalid");
+
+    const created = await prisma.$transaction(async (tx) => {
+      const overlaps = await tx.booking.findMany({
+        where: {
+          listingId: listing.id,
+          status: { notIn: ["REJECTED", "DECLINED", "CANCELLED", "COMPLETED", "RETURNED"] },
+          startsAt: { lt: endsAt! },
+          endsAt: { gt: startsAt },
+        },
+        select: { quantity: true },
+      });
+      const reserved = overlaps.reduce((sum, item) => sum + item.quantity, 0);
+      if (reserved + input.quantity > listing.stock) {
+        throw new ApiError(409, "This listing is not available for the selected dates and quantity");
+      }
+
+      if (domain === "FIXITNOW") {
+        const slot = await tx.availabilitySlot.findFirst({
+          where: { userId: listing.ownerId, startsAt: { lte: startsAt }, endsAt: { gte: endsAt! } },
+        });
+        if (!slot) throw new ApiError(409, "Technician is not available for this time slot");
+      }
+
+      return tx.booking.create({
+        data: {
+          domain,
+          customerId: req.user!.id,
+          providerId: listing.ownerId,
+          listingId: listing.id,
+          startsAt,
+          endsAt,
+          quantity: input.quantity,
+          totalAmount,
+          notes: input.notes,
+        },
+        include: { listing: true, provider: { select: { id: true, name: true } } },
+      });
+    }, { isolationLevel: "Serializable" });
+    success(res, "Booking request created", created, 201);
+  });
+
+  router.get("/", async (req, res) => {
+    const page = pagination(req.query);
+    const where = { domain, customerId: req.user!.id };
+    const [items, total] = await prisma.$transaction([
+  return router;
+}
