@@ -1,4 +1,4 @@
-﻿import { Router } from "express";
+import { Router } from "express";
 import StripeClient from "stripe";
 import { z } from "zod";
 import { authenticate } from "./auth";
@@ -163,5 +163,39 @@ export function createPaymentRouter() {
     const paymentId = await completeCheckout(session);
     const payment = await prisma.payment.findUnique({ where: { id: paymentId }, include: { booking: true } });
     res.json({ success: true, message: "Payment verified with Stripe", data: payment });
+  });
+
+  router.get("/", async (req, res) => {
+    const page = z.object({
+      page: z.coerce.number().int().min(1).default(1),
+      limit: z.coerce.number().int().min(1).max(100).default(20),
+    }).parse(req.query);
+    const where = { booking: { customerId: req.user!.id } };
+    const [items, total] = await prisma.$transaction([
+      prisma.payment.findMany({
+        where,
+        include: { booking: { include: { listing: true } } },
+        orderBy: { createdAt: "desc" },
+        skip: (page.page - 1) * page.limit,
+        take: page.limit,
+      }),
+      prisma.payment.count({ where }),
+    ]);
+    res.json({
+      success: true,
+      message: "Payment history retrieved",
+      data: { items, pagination: { ...page, total, pages: Math.ceil(total / page.limit) } },
+    });
+  });
+
+  router.get("/:id", async (req, res) => {
+    const payment = await prisma.payment.findFirst({
+      where: { id: req.params.id, booking: { customerId: req.user!.id } },
+      include: { booking: { include: { listing: true } } },
+    });
+    if (!payment) throw new ApiError(404, "Payment not found");
+    res.json({ success: true, message: "Payment retrieved", data: payment });
+  });
   return router;
 }
+
