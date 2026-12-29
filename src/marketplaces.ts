@@ -447,5 +447,46 @@ export function createMarketplaceRouter(domain: Domain) {
     const parsedSlots = slots.map((slot) => ({ startsAt: new Date(slot.startsAt), endsAt: new Date(slot.endsAt) }));
     for (const slot of parsedSlots) {
       if (slot.endsAt <= slot.startsAt) throw new ApiError(400, "Each availability end must be later than its start");
+    }
+    parsedSlots.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+    for (let index = 1; index < parsedSlots.length; index += 1) {
+      if (parsedSlots[index].startsAt < parsedSlots[index - 1].endsAt) {
+        throw new ApiError(400, "Availability slots cannot overlap");
+      }
+    }
+    const activeBookings = await prisma.booking.findMany({
+      where: {
+        domain: "FIXITNOW",
+        providerId: req.user!.id,
+        status: { notIn: ["DECLINED", "CANCELLED", "COMPLETED"] },
+      },
+      select: { startsAt: true, endsAt: true },
+    });
+    for (const booking of activeBookings) {
+      if (!booking.endsAt || !parsedSlots.some((slot) => slot.startsAt <= booking.startsAt && slot.endsAt >= booking.endsAt!)) {
+        throw new ApiError(409, "Availability must continue to cover all active bookings");
+      }
+    }
+    const saved = await prisma.$transaction(async (tx) => {
+      await tx.availabilitySlot.deleteMany({ where: { userId: req.user!.id } });
+      if (parsedSlots.length > 0) {
+        await tx.availabilitySlot.createMany({ data: parsedSlots.map((slot) => ({ ...slot, userId: req.user!.id })) });
+      }
+      return tx.availabilitySlot.findMany({ where: { userId: req.user!.id }, orderBy: { startsAt: "asc" } });
+    });
+    success(res, "Technician availability updated", saved);
+  });
+
+  router.post("/reviews", authenticate, requireDomain(domain), requireRoles(customerRoles[domain]), async (req, res) => {
+    const input = reviewSchema.parse(req.body);
+    const booking = await prisma.booking.findFirst({
+      where: {
+        id: input.bookingId,
+        domain,
+        customerId: req.user!.id,
+        status: domain === "GEARUP" ? "RETURNED" : "COMPLETED",
+      },
+    });
+    if (!booking) throw new ApiError(404, "Completed booking not found for this customer");
   return router;
 }
