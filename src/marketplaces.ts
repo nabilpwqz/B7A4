@@ -391,3 +391,61 @@ export function createMarketplaceRouter(domain: Domain) {
     success(res, "Categories retrieved", categories);
   });
 
+  router.use("/listings", createListingReadRouter(domain));
+  router.use("/bookings", createBookingRouter(domain));
+  router.use("/provider", createProviderRouter(domain));
+
+  router.get("/technicians", domain === "FIXITNOW" ? async (req, res) => {
+    const page = pagination(req.query);
+    const where = { role: "TECHNICIAN" as const, domain, status: "ACTIVE" as const };
+    const [items, total] = await prisma.$transaction([
+      prisma.user.findMany({
+        where,
+        select: {
+          id: true, name: true, location: true, bio: true, skills: true, experienceYears: true,
+          listings: { where: { domain, available: true }, include: { category: true } },
+        },
+        orderBy: { createdAt: "desc" },
+        skip: page.skip,
+        take: page.limit,
+      }),
+      prisma.user.count({ where }),
+    ]);
+    success(res, "Technicians retrieved", {
+      items,
+      pagination: { page: page.page, limit: page.limit, total, pages: Math.ceil(total / page.limit) },
+    });
+  } : (_req, _res) => { throw new ApiError(404, "Route not found"); });
+
+  router.get("/technicians/:id", domain === "FIXITNOW" ? async (req, res) => {
+    const technician = await prisma.user.findFirst({
+      where: { id: routeId(req), domain, role: "TECHNICIAN", status: "ACTIVE" },
+      select: {
+        id: true, name: true, location: true, bio: true, skills: true, experienceYears: true,
+        listings: { where: { domain, available: true }, include: { category: true, reviews: true } },
+      },
+    });
+    if (!technician) throw new ApiError(404, "Technician not found");
+    success(res, "Technician retrieved", technician);
+  } : (_req, _res) => { throw new ApiError(404, "Route not found"); });
+
+  router.put("/technician/profile", ...roleGuard("FIXITNOW", "TECHNICIAN"), async (req, res) => {
+    if (domain !== "FIXITNOW") throw new ApiError(404, "Route not found");
+    const input = profileSchema.parse(req.body);
+    if (Object.keys(input).length === 0) throw new ApiError(400, "Provide at least one profile field");
+    const user = await prisma.user.update({
+      where: { id: req.user!.id },
+      data: input,
+      select: { id: true, name: true, email: true, domain: true, role: true, phone: true, location: true, bio: true, skills: true, experienceYears: true },
+    });
+    success(res, "Technician profile updated", user);
+  });
+
+  router.put("/technician/availability", ...roleGuard("FIXITNOW", "TECHNICIAN"), async (req, res) => {
+    if (domain !== "FIXITNOW") throw new ApiError(404, "Route not found");
+    const { slots } = availabilitySchema.parse(req.body);
+    const parsedSlots = slots.map((slot) => ({ startsAt: new Date(slot.startsAt), endsAt: new Date(slot.endsAt) }));
+    for (const slot of parsedSlots) {
+      if (slot.endsAt <= slot.startsAt) throw new ApiError(400, "Each availability end must be later than its start");
+  return router;
+}
