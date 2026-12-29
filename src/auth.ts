@@ -101,3 +101,21 @@ export async function login(req: Request, res: Response) {
   res.json({ success: true, message: "Login successful", data: {
     user: publicUser(user),
     token: issueToken(user),
+  } });
+}
+
+export async function updateProfile(req: Request, res: Response) {
+  const input = profileSchema.parse(req.body);
+  if (Object.keys(input).length === 0) throw new ApiError(400, "Provide at least one profile field");
+  if (req.user!.role !== "TECHNICIAN" &&
+      (input.bio !== undefined || input.skills !== undefined || input.experienceYears !== undefined)) {
+    throw new ApiError(400, "Technician profile fields are only available to technicians");
+  }
+  const user = await prisma.user.update({
+    where: { id: req.user!.id },
+    data: input,
+    select: {
+      id: true, name: true, email: true, role: true, domain: true, status: true,
+      phone: true, location: true, bio: true, skills: true, experienceYears: true, createdAt: true,
+    },
+  });
