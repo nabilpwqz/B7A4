@@ -507,5 +507,30 @@ export function createMarketplaceRouter(domain: Domain) {
       take: page.limit,
     });
     success(res, "Users retrieved", users);
+  });
+
+  router.patch("/admin/users/:id", authenticate, requireRoles("ADMIN"), async (req, res) => {
+    const { status } = userStatusSchema.parse(req.body);
+    const target = await prisma.user.findUnique({ where: { id: routeId(req) } });
+    if (!target) throw new ApiError(404, "User not found");
+    if (target.role === "ADMIN") throw new ApiError(403, "Admin accounts cannot be suspended here");
+    const updated = await prisma.user.update({
+      where: { id: target.id },
+      data: { status },
+      select: { id: true, name: true, email: true, role: true, domain: true, status: true },
+    });
+    success(res, "User status updated", updated);
+  });
+
+  router.get("/admin/listings", authenticate, requireRoles("ADMIN"), async (req, res) => {
+    const page = pagination(req.query);
+    const items = await prisma.listing.findMany({
+      where: req.query.domain ? { domain: z.enum(["RENTNEST", "GEARUP", "FIXITNOW"]).parse(req.query.domain) } : { domain },
+      include: { category: true, owner: { select: { id: true, name: true, email: true } } },
+      orderBy: { createdAt: "desc" },
+      skip: page.skip,
+      take: page.limit,
+    });
+    success(res, "Listings retrieved", items);
   return router;
 }
