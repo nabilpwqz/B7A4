@@ -344,5 +344,50 @@ function createBookingRouter(domain: Domain) {
     const page = pagination(req.query);
     const where = { domain, customerId: req.user!.id };
     const [items, total] = await prisma.$transaction([
+      prisma.booking.findMany({
+        where,
+        include: { listing: true, provider: { select: { id: true, name: true, email: true } }, payment: true },
+        orderBy: { createdAt: "desc" },
+        skip: page.skip,
+        take: page.limit,
+      }),
+      prisma.booking.count({ where }),
+    ]);
+    success(res, "Bookings retrieved", {
+      items,
+      pagination: { page: page.page, limit: page.limit, total, pages: Math.ceil(total / page.limit) },
+    });
+  });
+
+  router.get("/:id", async (req, res) => {
+    const booking = await prisma.booking.findFirst({
+      where: { id: routeId(req), domain, customerId: req.user!.id },
+      include: { listing: true, provider: { select: { id: true, name: true, email: true } }, payment: true },
+    });
+    if (!booking) throw new ApiError(404, "Booking not found");
+    success(res, "Booking retrieved", booking);
+  });
+
+  router.patch("/:id/cancel", async (req, res) => {
+    const booking = await prisma.booking.findFirst({ where: { id: routeId(req), domain, customerId: req.user!.id } });
+    if (!booking) throw new ApiError(404, "Booking not found");
+    const cancellable = domain === "FIXITNOW"
+      ? ["REQUESTED", "ACCEPTED", "PAID"]
+      : ["REQUESTED", "APPROVED", "CONFIRMED"];
+    if (!cancellable.includes(booking.status)) {
+      throw new ApiError(409, "This booking can no longer be cancelled");
+    }
+    await cancelBookingPayment(booking.id, domain === "FIXITNOW");
+    const updated = await prisma.booking.update({ where: { id: booking.id }, data: { status: "CANCELLED" } });
+    success(res, "Booking cancelled", updated);
+  });
   return router;
 }
+
+export function createMarketplaceRouter(domain: Domain) {
+  const router = Router();
+  router.get("/categories", async (_req, res) => {
+    const categories = await prisma.category.findMany({ where: { domain }, orderBy: { name: "asc" } });
+    success(res, "Categories retrieved", categories);
+  });
+
