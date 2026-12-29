@@ -41,3 +41,33 @@ async function completeCheckout(session: StripeClient.Checkout.Session) {
       },
     }),
     prisma.booking.update({ where: { id: booking.id }, data: { status: "PAID" } }),
+  ]);
+  return payment.id;
+}
+
+export async function cancelBookingPayment(bookingId: string, allowRefund: boolean) {
+  const payment = await prisma.payment.findUnique({ where: { bookingId } });
+  if (!payment || payment.status === "FAILED" || payment.status === "REFUNDED") return;
+  if (!payment.stripeCheckoutSessionId) {
+    if (payment.status === "COMPLETED") {
+      throw new ApiError(409, allowRefund
+        ? "Stripe payment details are unavailable for a refund"
+        : "Paid bookings cannot be cancelled");
+    }
+    return;
+  }
+
+  const session = await stripe().checkout.sessions.retrieve(payment.stripeCheckoutSessionId);
+  const paymentIntentId = typeof session.payment_intent === "string" ? session.payment_intent : null;
+  if (session.payment_status === "paid") {
+    if (!allowRefund) throw new ApiError(409, "Paid bookings cannot be cancelled");
+    if (!paymentIntentId) throw new ApiError(409, "Stripe did not provide a refundable payment intent");
+    await stripe().refunds.create(
+      { payment_intent: paymentIntentId },
+      { idempotencyKey: `booking-cancel-${bookingId}` },
+    );
+    await prisma.payment.update({
+      where: { id: payment.id },
+      data: { status: "REFUNDED", stripePaymentIntentId: paymentIntentId },
+    });
+    return;
