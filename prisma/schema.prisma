@@ -76,3 +76,52 @@ model User {
 
 model Category {
   id        String   @id @default(cuid())
+  domain    Domain
+  name      String
+  slug      String
+  createdAt DateTime @default(now())
+  listings  Listing[]
+
+  @@unique([domain, slug])
+  @@index([domain])
+}
+
+model Listing {
+  id          String    @id @default(cuid())
+  domain      Domain
+  ownerId     String
+  categoryId  String
+  name        String
+  description String
+  location    String
+  price       Decimal   @db.Decimal(10, 2)
+  priceUnit   String    @default("day")
+  stock       Int       @default(1)
+  available   Boolean   @default(true)
+  details     Json?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  owner       User      @relation("ListingOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  category    Category  @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  bookings    Booking[]
+  reviews     Review[]
+
+  @@index([domain, available, categoryId])
+  @@index([ownerId])
+  @@index([location])
+}
+
+model Booking {
+  id          String        @id @default(cuid())
+  domain      Domain
+  customerId  String
+  providerId  String
+  listingId   String
+  status      BookingStatus @default(REQUESTED)
+  startsAt    DateTime
+  endsAt      DateTime?
+  quantity    Int           @default(1)
+  totalAmount Decimal       @db.Decimal(10, 2)
+  notes       String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
