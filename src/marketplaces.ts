@@ -532,5 +532,29 @@ export function createMarketplaceRouter(domain: Domain) {
       take: page.limit,
     });
     success(res, "Listings retrieved", items);
+  });
+
+  router.get("/admin/bookings", authenticate, requireRoles("ADMIN"), async (req, res) => {
+    const page = pagination(req.query);
+    const items = await prisma.booking.findMany({
+      where: req.query.domain ? { domain: z.enum(["RENTNEST", "GEARUP", "FIXITNOW"]).parse(req.query.domain) } : { domain },
+      include: { customer: { select: { id: true, name: true, email: true } }, provider: { select: { id: true, name: true, email: true } }, listing: true, payment: true },
+      orderBy: { createdAt: "desc" },
+      skip: page.skip,
+      take: page.limit,
+    });
+    success(res, "Bookings retrieved", items);
+  });
+
+  router.post("/admin/categories", authenticate, requireRoles("ADMIN"), async (req, res) => {
+    const input = categorySchema.parse(req.body);
+    const category = await prisma.category.create({ data: { ...input, domain } });
+    success(res, "Category created", category, 201);
+  });
+  router.get("/admin/categories", authenticate, requireRoles("ADMIN"), async (_req, res) => {
+    const categories = await prisma.category.findMany({ where: { domain }, orderBy: { name: "asc" } });
+    success(res, "Categories retrieved", categories);
+  });
   return router;
 }
+
