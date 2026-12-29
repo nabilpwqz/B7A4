@@ -1,4 +1,4 @@
-﻿import { BookingStatus, type Domain, type Prisma, type Role } from "@prisma/client";
+import { BookingStatus, type Domain, type Prisma, type Role } from "@prisma/client";
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { authenticate, requireDomain, requireRoles } from "./auth";
@@ -558,3 +558,12 @@ export function createMarketplaceRouter(domain: Domain) {
   return router;
 }
 
+export function domainFromName(name: string) {
+  const domain = domainNames[name.toLowerCase()];
+  if (!domain) throw new ApiError(404, "Marketplace not found");
+  return domain;
+}
+
+export function supportedDomains() {
+  return Object.keys(domainNames);
+}
