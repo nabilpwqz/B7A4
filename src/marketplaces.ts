@@ -231,5 +231,51 @@ function createProviderRouter(domain: Domain) {
     success(res, "Listing deleted", { id: existing.id });
   });
 
+  router.get("/bookings", async (req, res) => {
+    const page = pagination(req.query);
+    const where = { domain, providerId: req.user!.id };
+    const [items, total] = await prisma.$transaction([
+      prisma.booking.findMany({
+        where,
+        include: { customer: { select: { id: true, name: true, email: true } }, listing: true, payment: true },
+        orderBy: { createdAt: "desc" },
+        skip: page.skip,
+        take: page.limit,
+      }),
+      prisma.booking.count({ where }),
+    ]);
+    success(res, "Incoming bookings retrieved", {
+      items,
+      pagination: { page: page.page, limit: page.limit, total, pages: Math.ceil(total / page.limit) },
+    });
+  });
+
+  router.patch("/bookings/:id", async (req, res) => {
+    const { status } = statusSchema.parse(req.body);
+    const booking = await prisma.booking.findFirst({
+      where: { id: routeId(req), domain, providerId: req.user!.id },
+    });
+    if (!booking) throw new ApiError(404, "Booking not found");
+    const allowed = domain === "RENTNEST"
+      ? { REQUESTED: ["APPROVED", "REJECTED"], PAID: ["ACTIVE", "COMPLETED"], ACTIVE: ["COMPLETED"] }
+      : domain === "GEARUP"
+        ? { REQUESTED: ["CONFIRMED", "DECLINED"], PAID: ["PICKED_UP"], PICKED_UP: ["RETURNED"] }
+        : { REQUESTED: ["ACCEPTED", "DECLINED"], PAID: ["IN_PROGRESS"], IN_PROGRESS: ["COMPLETED"] };
+    const targets = allowed[booking.status as keyof typeof allowed] as BookingStatus[] | undefined;
+    if (!targets?.includes(status)) throw new ApiError(409, `Cannot change booking from ${booking.status} to ${status}`);
+    const updated = await prisma.booking.update({
+      where: { id: booking.id },
+      data: { status },
+      include: { customer: { select: { id: true, name: true } }, listing: true, payment: true },
+    });
+    success(res, "Booking status updated", updated);
+  });
   return router;
 }
+
+function getBookingStatusForDomain(domain: Domain) {
+  return domain === "RENTNEST" ? "APPROVED" : domain === "GEARUP" ? "CONFIRMED" : "ACCEPTED";
+}
+
+function createBookingRouter(domain: Domain) {
+  const router = Router();
