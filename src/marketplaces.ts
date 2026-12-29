@@ -488,5 +488,24 @@ export function createMarketplaceRouter(domain: Domain) {
       },
     });
     if (!booking) throw new ApiError(404, "Completed booking not found for this customer");
+    const existing = await prisma.review.findUnique({ where: { bookingId: booking.id } });
+    if (existing) throw new ApiError(409, "A review already exists for this booking");
+    const review = await prisma.review.create({
+      data: { ...input, listingId: booking.listingId, authorId: req.user!.id },
+      include: { author: { select: { id: true, name: true } } },
+    });
+    success(res, "Review created", review, 201);
+  });
+
+  router.get("/admin/users", authenticate, requireRoles("ADMIN"), async (req, res) => {
+    const page = pagination(req.query);
+    const users = await prisma.user.findMany({
+      where: req.query.domain ? { domain: z.enum(["RENTNEST", "GEARUP", "FIXITNOW"]).parse(req.query.domain) } : {},
+      select: { id: true, name: true, email: true, role: true, domain: true, status: true, createdAt: true },
+      orderBy: { createdAt: "desc" },
+      skip: page.skip,
+      take: page.limit,
+    });
+    success(res, "Users retrieved", users);
   return router;
 }
