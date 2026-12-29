@@ -94,3 +94,74 @@ export const paymentWebhook = async (req: import("express").Request, res: import
     const session = event.data.object as StripeClient.Checkout.Session;
     await prisma.payment.updateMany({
       where: { stripeCheckoutSessionId: session.id, status: "PENDING" },
+      data: { status: "FAILED" },
+    });
+  }
+  res.json({ received: true });
+};
+
+export function createPaymentRouter() {
+  const router = Router();
+  router.use(authenticate);
+  router.post("/create", async (req, res) => {
+    const { bookingId } = createSchema.parse(req.body);
+    const booking = await prisma.booking.findFirst({ where: { id: bookingId, customerId: req.user!.id } });
+    if (!booking) throw new ApiError(404, "Booking not found");
+    const requiredStatus = booking.domain === "RENTNEST" ? "APPROVED" : booking.domain === "GEARUP" ? "CONFIRMED" : "ACCEPTED";
+    if (booking.status !== requiredStatus) throw new ApiError(409, "The provider must accept this booking before payment");
+
+    const existing = await prisma.payment.findUnique({ where: { bookingId } });
+    if (existing?.status === "COMPLETED") throw new ApiError(409, "This booking has already been paid");
+
+    const amount = Math.round(Number(booking.totalAmount) * 100);
+    if (!Number.isSafeInteger(amount) || amount < 50) throw new ApiError(400, "Payment amount must be at least USD 0.50");
+    const session = await stripe().checkout.sessions.create({
+      mode: "payment",
+      success_url: `${config.clientUrl.replace(/\/$/, "")}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${config.clientUrl.replace(/\/$/, "")}/payment/cancel`,
+      client_reference_id: booking.id,
+      metadata: { bookingId: booking.id, domain: booking.domain },
+      line_items: [{
+        quantity: 1,
+        price_data: {
+          currency: "usd",
+          unit_amount: amount,
+          product_data: { name: `Marketplace booking ${booking.id}` },
+        },
+      }],
+    });
+
+    const payment = await prisma.payment.upsert({
+      where: { bookingId },
+      create: {
+        bookingId,
+        amount: booking.totalAmount,
+        stripeCheckoutSessionId: session.id,
+      },
+      update: {
+        status: "PENDING",
+        amount: booking.totalAmount,
+        stripeCheckoutSessionId: session.id,
+        stripePaymentIntentId: null,
+        paidAt: null,
+      },
+    });
+    res.status(201).json({
+      success: true,
+      message: "Stripe checkout session created",
+      data: { payment, checkoutUrl: session.url, checkoutSessionId: session.id },
+    });
+  });
+
+  router.post("/confirm", async (req, res) => {
+    const { checkoutSessionId } = confirmSchema.parse(req.body);
+    const session = await stripe().checkout.sessions.retrieve(checkoutSessionId);
+    const bookingId = session.metadata?.bookingId;
+    if (!bookingId) throw new ApiError(400, "Stripe session is missing booking metadata");
+    const booking = await prisma.booking.findFirst({ where: { id: bookingId, customerId: req.user!.id } });
+    if (!booking) throw new ApiError(404, "Payment booking was not found");
+    const paymentId = await completeCheckout(session);
+    const payment = await prisma.payment.findUnique({ where: { id: paymentId }, include: { booking: true } });
+    res.json({ success: true, message: "Payment verified with Stripe", data: payment });
+  return router;
+}
