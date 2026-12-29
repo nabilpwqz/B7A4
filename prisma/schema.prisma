@@ -1,4 +1,4 @@
-﻿generator client {
+generator client {
   provider = "prisma-client-js"
 }
 
@@ -125,3 +125,54 @@ model Booking {
   notes       String?
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
+  customer    User          @relation("BookingCustomer", fields: [customerId], references: [id], onDelete: Restrict)
+  provider    User          @relation("BookingProvider", fields: [providerId], references: [id], onDelete: Restrict)
+  listing     Listing       @relation(fields: [listingId], references: [id], onDelete: Restrict)
+  payment     Payment?
+  review      Review?
+
+  @@index([domain, customerId, createdAt])
+  @@index([domain, providerId, status])
+  @@index([listingId, startsAt, endsAt])
+}
+
+model Payment {
+  id                      String        @id @default(cuid())
+  bookingId               String        @unique
+  provider                String        @default("STRIPE")
+  status                  PaymentStatus @default(PENDING)
+  amount                  Decimal       @db.Decimal(10, 2)
+  currency                String        @default("usd")
+  stripeCheckoutSessionId String?       @unique
+  stripePaymentIntentId   String?       @unique
+  paidAt                  DateTime?
+  createdAt               DateTime      @default(now())
+  updatedAt               DateTime      @updatedAt
+  booking                 Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+}
+
+model Review {
+  id        String   @id @default(cuid())
+  bookingId String   @unique
+  listingId String
+  authorId  String
+  rating    Int
+  comment   String
+  createdAt DateTime @default(now())
+  booking   Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  listing   Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([listingId, createdAt])
+}
+
+model AvailabilitySlot {
+  id        String   @id @default(cuid())
+  userId    String
+  startsAt  DateTime
+  endsAt    DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, startsAt, endsAt])
+}
