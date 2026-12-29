@@ -66,3 +66,38 @@ export function publicUser(user: {
   return safeUser;
 }
 
+export async function register(req: Request, res: Response) {
+  const input = registerSchema.parse(req.body);
+  if (!domainRoles[input.domain].includes(input.role)) {
+    throw new ApiError(400, `Role ${input.role} is not available in ${input.domain}`);
+  }
+  const existing = await prisma.user.findUnique({ where: { email: input.email } });
+  if (existing) throw new ApiError(409, "An account with this email already exists");
+
+  const user = await prisma.user.create({
+    data: {
+      name: input.name,
+      email: input.email,
+      passwordHash: await bcrypt.hash(input.password, 12),
+      role: input.role,
+      domain: input.domain,
+      phone: input.phone,
+      location: input.location,
+    },
+  });
+  res.status(201).json({ success: true, message: "Account registered", data: {
+    user: publicUser(user),
+    token: issueToken(user),
+  } });
+}
+
+export async function login(req: Request, res: Response) {
+  const input = loginSchema.parse(req.body);
+  const user = await prisma.user.findUnique({ where: { email: input.email } });
+  if (!user || !(await bcrypt.compare(input.password, user.passwordHash))) {
+    throw new ApiError(401, "Invalid email or password");
+  }
+  if (user.status !== "ACTIVE") throw new ApiError(403, "This account is suspended");
+  res.json({ success: true, message: "Login successful", data: {
+    user: publicUser(user),
+    token: issueToken(user),
