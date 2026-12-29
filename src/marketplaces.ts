@@ -100,3 +100,63 @@ function rolesForDomain(domain: Domain) {
   return [providerRoles[domain], customerRoles[domain]] as Role[];
 }
 
+function createListingReadRouter(domain: Domain) {
+  const router = Router();
+  router.get("/", async (req, res) => {
+    const query = z.object({
+      categoryId: z.string().optional(),
+      location: z.string().trim().max(150).optional(),
+      q: z.string().trim().max(150).optional(),
+      minPrice: z.coerce.number().nonnegative().optional(),
+      maxPrice: z.coerce.number().nonnegative().optional(),
+      page: z.coerce.number().int().min(1).default(1),
+      limit: z.coerce.number().int().min(1).max(100).default(20),
+    }).parse(req.query);
+    if (query.minPrice !== undefined && query.maxPrice !== undefined && query.minPrice > query.maxPrice) {
+      throw new ApiError(400, "minPrice cannot be greater than maxPrice");
+    }
+
+    const where: Prisma.ListingWhereInput = {
+      domain,
+      available: true,
+      ...(query.categoryId ? { categoryId: query.categoryId } : {}),
+      ...(query.location ? { location: { contains: query.location, mode: "insensitive" } } : {}),
+      ...(query.q ? { OR: [
+        { name: { contains: query.q, mode: "insensitive" } },
+        { description: { contains: query.q, mode: "insensitive" } },
+      ] } : {}),
+      ...((query.minPrice !== undefined || query.maxPrice !== undefined)
+        ? { price: {
+          ...(query.minPrice !== undefined ? { gte: query.minPrice } : {}),
+          ...(query.maxPrice !== undefined ? { lte: query.maxPrice } : {}),
+        } }
+        : {}),
+    };
+    const [items, total] = await prisma.$transaction([
+      prisma.listing.findMany({
+        where,
+        include: { category: true, owner: { select: { id: true, name: true, location: true } } },
+        orderBy: { createdAt: "desc" },
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+      }),
+      prisma.listing.count({ where }),
+    ]);
+    success(res, "Listings retrieved", {
+      items,
+      pagination: { page: query.page, limit: query.limit, total, pages: Math.ceil(total / query.limit) },
+    });
+  });
+
+  router.get("/:id", async (req, res) => {
+    const listing = await prisma.listing.findFirst({
+      where: { id: routeId(req), domain, available: true },
+      include: {
+        category: true,
+        owner: { select: { id: true, name: true, location: true, bio: true, skills: true, experienceYears: true } },
+        reviews: { include: { author: { select: { id: true, name: true } } }, orderBy: { createdAt: "desc" } },
+      },
+    });
+    if (!listing) throw new ApiError(404, "Listing not found");
+    success(res, "Listing retrieved", listing);
+  });
