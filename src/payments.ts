@@ -71,3 +71,26 @@ export async function cancelBookingPayment(bookingId: string, allowRefund: boole
       data: { status: "REFUNDED", stripePaymentIntentId: paymentIntentId },
     });
     return;
+  }
+
+  if (session.status === "open") await stripe().checkout.sessions.expire(session.id);
+  await prisma.payment.update({ where: { id: payment.id }, data: { status: "FAILED" } });
+}
+
+export const paymentWebhook = async (req: import("express").Request, res: import("express").Response) => {
+  const signature = req.header("stripe-signature");
+  if (!signature) throw new ApiError(400, "Stripe signature is required");
+  if (!config.stripeWebhookSecret) throw new ApiError(503, "Stripe webhook verification is not configured");
+  let event: StripeClient.Event;
+  try {
+    event = stripe().webhooks.constructEvent(req.body as Buffer, signature, config.stripeWebhookSecret);
+  } catch {
+    throw new ApiError(400, "Invalid Stripe webhook signature");
+  }
+
+  if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
+    await completeCheckout(event.data.object as StripeClient.Checkout.Session);
+  } else if (event.type === "checkout.session.expired" || event.type === "checkout.session.async_payment_failed") {
+    const session = event.data.object as StripeClient.Checkout.Session;
+    await prisma.payment.updateMany({
+      where: { stripeCheckoutSessionId: session.id, status: "PENDING" },
