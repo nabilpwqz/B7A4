@@ -1,0 +1,47 @@
+﻿generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Domain {
+  RENTNEST
+  GEARUP
+  FIXITNOW
+}
+
+enum Role {
+  TENANT
+  LANDLORD
+  CUSTOMER
+  PROVIDER
+  TECHNICIAN
+  ADMIN
+}
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum BookingStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  CONFIRMED
+  DECLINED
+  PAID
+  PICKED_UP
+  RETURNED
+  ACCEPTED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  ACTIVE
+}
+
+enum PaymentStatus {
+  PENDING
