@@ -160,3 +160,76 @@ function createListingReadRouter(domain: Domain) {
     if (!listing) throw new ApiError(404, "Listing not found");
     success(res, "Listing retrieved", listing);
   });
+  return router;
+}
+
+function createProviderRouter(domain: Domain) {
+  const router = Router();
+  const role = roleForProvider(domain);
+  router.use(authenticate, requireDomain(domain), requireRoles(role));
+
+  router.get("/listings", async (req, res) => {
+    const page = pagination(req.query);
+    const [items, total] = await prisma.$transaction([
+      prisma.listing.findMany({
+        where: { domain, ownerId: req.user!.id },
+        include: { category: true },
+        orderBy: { createdAt: "desc" },
+        skip: page.skip,
+        take: page.limit,
+      }),
+      prisma.listing.count({ where: { domain, ownerId: req.user!.id } }),
+    ]);
+    success(res, "Your listings retrieved", {
+      items,
+      pagination: { page: page.page, limit: page.limit, total, pages: Math.ceil(total / page.limit) },
+    });
+  });
+
+  router.post("/listings", async (req, res) => {
+    const input = listingInputSchema.parse(req.body);
+    const category = await prisma.category.findFirst({ where: { id: input.categoryId, domain } });
+    if (!category) throw new ApiError(400, "Category does not belong to this marketplace");
+    const listing = await prisma.listing.create({
+      data: {
+        ...input,
+        priceUnit: input.priceUnit ?? (domain === "FIXITNOW" ? "hour" : "day"),
+        details: input.details as Prisma.InputJsonValue | undefined,
+        domain,
+        ownerId: req.user!.id,
+      },
+      include: { category: true },
+    });
+    success(res, "Listing created", listing, 201);
+  });
+
+  router.put("/listings/:id", async (req, res) => {
+    const input = listingInputSchema.partial().parse(req.body);
+    if (Object.keys(input).length === 0) throw new ApiError(400, "Provide at least one listing field to update");
+    const existing = await prisma.listing.findFirst({ where: { id: routeId(req), domain, ownerId: req.user!.id } });
+    if (!existing) throw new ApiError(404, "Listing not found");
+    if (input.categoryId) {
+      const category = await prisma.category.findFirst({ where: { id: input.categoryId, domain } });
+      if (!category) throw new ApiError(400, "Category does not belong to this marketplace");
+    }
+    const updated = await prisma.listing.update({
+      where: { id: existing.id },
+      data: { ...input, details: input.details as Prisma.InputJsonValue | undefined },
+      include: { category: true },
+    });
+    success(res, "Listing updated", updated);
+  });
+
+  router.delete("/listings/:id", async (req, res) => {
+    const existing = await prisma.listing.findFirst({ where: { id: routeId(req), domain, ownerId: req.user!.id } });
+    if (!existing) throw new ApiError(404, "Listing not found");
+    const activeBooking = await prisma.booking.findFirst({
+      where: { listingId: existing.id, status: { notIn: ["REJECTED", "DECLINED", "CANCELLED", "COMPLETED", "RETURNED"] } },
+    });
+    if (activeBooking) throw new ApiError(409, "A listing with active bookings cannot be deleted");
+    await prisma.listing.delete({ where: { id: existing.id } });
+    success(res, "Listing deleted", { id: existing.id });
+  });
+
+  return router;
+}
